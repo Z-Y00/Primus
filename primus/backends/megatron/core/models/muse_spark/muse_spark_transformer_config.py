@@ -93,6 +93,13 @@ class MuseSparkTransformerConfig(TransformerConfig):
     residual before it (attention residual -> ``pre_mlp_layernorm``; MoE residual -> the next
     layer's ``input_layernorm``), handing the output to the norm. Off by default: no faster
     than the separate graphs on the 4-layer proxy (MI455X). Parsed strictly (``bool_flag``)."""
+    muse_spark_mega_moe: bool = False
+    """Run the routed experts as Primus-Turbo's Mega MoE (gfx1250, bf16): stage1 (dispatch + fc1 grouped GEMM)
+    and the post-norm stage2 (SwiGLU + fc2 grouped GEMM + ``post_expert_norm`` with the routing prob + combine),
+    on the experts' own ``linear_fc1`` / ``linear_fc2`` weights, in place of the token dispatcher and the
+    grouped MLP. The router, the latent projections and ``pre_expert_norm`` stay as they are. Needs
+    Primus-Turbo grouped GEMM experts, expert parallelism within one node and bf16 parameters. Parsed strictly
+    (``bool_flag``)."""
     muse_spark_fused_qk_norm_rope: bool = False
     """Split the gated packed QKV, apply the weightless Q / K norms and the rotate-half RoPE (none on NoPE
     layers) as Primus-Turbo's ``fused_qkv_rmsnorm_rope`` with a gate block and no norm weights, one kernel per
@@ -150,6 +157,7 @@ class MuseSparkTransformerConfig(TransformerConfig):
             "muse_spark_fused_centered_norm",
             "muse_spark_compile_norms",
             "muse_spark_compile_fuse_next_norm",
+            "muse_spark_mega_moe",
             "muse_spark_fused_qk_norm_rope",
             "muse_spark_triton_softcap",
             "embedding_norm",
