@@ -29,6 +29,7 @@ Megatron's ``MoELayer`` with ``moe_latent_size`` already has
   rows, so ``MuseSparkTransformerConfig`` requires ``expert_tensor_parallel_size == 1``.
 """
 
+import inspect
 from dataclasses import replace
 from typing import Optional
 
@@ -482,6 +483,9 @@ class MuseSparkMoELayer(MoELayer):
         else:
             raise TypeError("Muse Spark MoE needs Muse Spark experts (see muse_spark_expert_cls)")
         self.mega_moe = config_flag(config, "muse_spark_mega_moe", False)
+        self.mega_moe_fold = config_flag(config, "muse_spark_mega_moe_post_norm_fold", False)
+        if self.mega_moe_fold and not self.mega_moe:
+            raise ValueError("muse_spark_mega_moe_post_norm_fold needs muse_spark_mega_moe")
         if self.mega_moe:
             self._check_mega_moe(config)
 
@@ -507,8 +511,18 @@ class MuseSparkMoELayer(MoELayer):
             raise ValueError("muse_spark_mega_moe computes the experts' SiLU-SwiGLU only")
         if config.activation_func_clamp_value is not None or config.glu_linear_offset:
             raise ValueError("muse_spark_mega_moe computes the plain SiLU-SwiGLU (no clamp, no glu offset)")
+        from primus_turbo.pytorch.ops.moe import fused_mega_moe as mega_ops
+
+        # a Primus-Turbo before fused_mega_moe_stage2(post_norm_weight=...) has the separate post-norm op
+        stage2_params = inspect.signature(mega_ops.fused_mega_moe_stage2).parameters
+        self._mega_stage2_post_norm_arg = "post_norm_weight" in stage2_params
+        if self.mega_moe_fold and "post_norm_fold" not in stage2_params:
+            raise ValueError(
+                "muse_spark_mega_moe_post_norm_fold needs a Primus-Turbo with fused_mega_moe_stage2(post_norm_fold=...)"
+            )
         log_rank_0(
-            f"Muse Spark MoE: Primus-Turbo Mega MoE (EP {ep_size}, post-norm stage2) in place of "
+            f"Muse Spark MoE: Primus-Turbo Mega MoE (EP {ep_size}, post-norm stage2"
+            f"{', norm in the combine fold' if self.mega_moe_fold else ''}) in place of "
             f"{type(self.token_dispatcher).__name__} + {type(self.experts).__name__}"
         )
 
@@ -520,10 +534,7 @@ class MuseSparkMoELayer(MoELayer):
                 "muse_spark_mega_moe takes neither intermediate tensors nor a padding mask"
             )
         from primus_turbo.flydsl.utils.glu_activation import GLUActivation
-        from primus_turbo.pytorch.ops.moe.fused_mega_moe import (
-            fused_mega_moe_stage1,
-            fused_mega_moe_stage2_post_norm,
-        )
+        from primus_turbo.pytorch.ops.moe import fused_mega_moe as mega_ops
 
         from primus.backends.megatron.core.extensions.primus_turbo import (
             _fuse_wgrad_accum_pattern,
@@ -546,23 +557,40 @@ class MuseSparkMoELayer(MoELayer):
         accum = {"fuse_wgrad_accum_pattern": pattern, "wgrad_accum_fp32": True} if pattern else {}
         # DDP's parameter all-gather (overlap_param_gather) waits in these modules' forward pre-hooks
         x = _run_forward_pre_hooks(fc1, x)
-        l1_out, dispatch_weights, handle = fused_mega_moe_stage1(
+        l1_out, dispatch_weights, handle = mega_ops.fused_mega_moe_stage1(
             x, topk_idx, topk_weights, fc1.weights, self.ep_group, **accum
         )
         _run_forward_pre_hooks(fc2, l1_out)
         _run_forward_pre_hooks(norm, l1_out)
-        y = fused_mega_moe_stage2_post_norm(
-            l1_out,
-            dispatch_weights,
-            handle,
-            topk_idx,
-            fc2.weights,
-            norm.weight,
-            norm.eps,
-            self.ep_group,
-            GLUActivation.swiglu(),
-            **accum,
-        )
+        if self._mega_stage2_post_norm_arg:
+            fold = {"post_norm_fold": True} if self.mega_moe_fold else {}
+            y = mega_ops.fused_mega_moe_stage2(
+                l1_out,
+                dispatch_weights,
+                handle,
+                topk_idx,
+                topk_weights,
+                fc2.weights,
+                self.ep_group,
+                GLUActivation.swiglu(),
+                post_norm_weight=norm.weight,
+                post_norm_eps=norm.eps,
+                **fold,
+                **accum,
+            )
+        else:
+            y = mega_ops.fused_mega_moe_stage2_post_norm(
+                l1_out,
+                dispatch_weights,
+                handle,
+                topk_idx,
+                fc2.weights,
+                norm.weight,
+                norm.eps,
+                self.ep_group,
+                GLUActivation.swiglu(),
+                **accum,
+            )
         output, _ = self.fc2_latent_proj(y.view(*shape[:-1], y.shape[-1]))
         return output, None
 
