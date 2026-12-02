@@ -105,6 +105,10 @@ class MuseSparkTransformerConfig(TransformerConfig):
     ``post_expert_norm`` and the routing prob applied per row in the combine's fold (``post_norm_fold``), so the
     combine overlaps the GEMM. False runs the GEMM, the norm and the combine one after another. Needs a
     Primus-Turbo with ``fused_mega_moe_stage2(post_norm_fold=...)``. Parsed strictly (``bool_flag``)."""
+    muse_spark_mega_moe_post_norm_recompute: bool = False
+    """With ``muse_spark_mega_moe``: the stage2 saves neither the expert activation nor the fc2 output for the
+    backward, which recomputes them (one more fc2 grouped GEMM per layer, ``post_norm_recompute``). Needs a
+    Primus-Turbo with ``fused_mega_moe_stage2(post_norm_recompute=...)``. Parsed strictly (``bool_flag``)."""
     muse_spark_fused_qk_norm_rope: bool = False
     """Split the gated packed QKV, apply the weightless Q / K norms and the rotate-half RoPE (none on NoPE
     layers) as Primus-Turbo's ``fused_qkv_rmsnorm_rope`` with a gate block and no norm weights, one kernel per
@@ -163,6 +167,7 @@ class MuseSparkTransformerConfig(TransformerConfig):
             "muse_spark_compile_fuse_next_norm",
             "muse_spark_mega_moe",
             "muse_spark_mega_moe_post_norm_fold",
+            "muse_spark_mega_moe_post_norm_recompute",
             "muse_spark_fused_qk_norm_rope",
             "muse_spark_triton_softcap",
             "embedding_norm",

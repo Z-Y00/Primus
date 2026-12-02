@@ -484,8 +484,10 @@ class MuseSparkMoELayer(MoELayer):
             raise TypeError("Muse Spark MoE needs Muse Spark experts (see muse_spark_expert_cls)")
         self.mega_moe = config_flag(config, "muse_spark_mega_moe", False)
         self.mega_moe_fold = config_flag(config, "muse_spark_mega_moe_post_norm_fold", False)
-        if self.mega_moe_fold and not self.mega_moe:
-            raise ValueError("muse_spark_mega_moe_post_norm_fold needs muse_spark_mega_moe")
+        self.mega_moe_recompute = config_flag(config, "muse_spark_mega_moe_post_norm_recompute", False)
+        for name, on in (("fold", self.mega_moe_fold), ("recompute", self.mega_moe_recompute)):
+            if on and not self.mega_moe:
+                raise ValueError(f"muse_spark_mega_moe_post_norm_{name} needs muse_spark_mega_moe")
         if self.mega_moe:
             self._check_mega_moe(config)
 
@@ -516,10 +518,12 @@ class MuseSparkMoELayer(MoELayer):
         # a Primus-Turbo before fused_mega_moe_stage2(post_norm_weight=...) has the separate post-norm op
         stage2_params = inspect.signature(mega_ops.fused_mega_moe_stage2).parameters
         self._mega_stage2_post_norm_arg = "post_norm_weight" in stage2_params
-        if self.mega_moe_fold and "post_norm_fold" not in stage2_params:
-            raise ValueError(
-                "muse_spark_mega_moe_post_norm_fold needs a Primus-Turbo with fused_mega_moe_stage2(post_norm_fold=...)"
-            )
+        for name, on in (("fold", self.mega_moe_fold), ("recompute", self.mega_moe_recompute)):
+            if on and f"post_norm_{name}" not in stage2_params:
+                raise ValueError(
+                    f"muse_spark_mega_moe_post_norm_{name} needs a Primus-Turbo with "
+                    f"fused_mega_moe_stage2(post_norm_{name}=...)"
+                )
         log_rank_0(
             f"Muse Spark MoE: Primus-Turbo Mega MoE (EP {ep_size}, post-norm stage2"
             f"{', norm in the combine fold' if self.mega_moe_fold else ''}) in place of "
@@ -563,7 +567,11 @@ class MuseSparkMoELayer(MoELayer):
         _run_forward_pre_hooks(fc2, l1_out)
         _run_forward_pre_hooks(norm, l1_out)
         if self._mega_stage2_post_norm_arg:
-            fold = {"post_norm_fold": True} if self.mega_moe_fold else {}
+            options = {
+                f"post_norm_{name}": True
+                for name, on in (("fold", self.mega_moe_fold), ("recompute", self.mega_moe_recompute))
+                if on
+            }
             y = mega_ops.fused_mega_moe_stage2(
                 l1_out,
                 dispatch_weights,
@@ -575,7 +583,7 @@ class MuseSparkMoELayer(MoELayer):
                 GLUActivation.swiglu(),
                 post_norm_weight=norm.weight,
                 post_norm_eps=norm.eps,
-                **fold,
+                **options,
                 **accum,
             )
         else:

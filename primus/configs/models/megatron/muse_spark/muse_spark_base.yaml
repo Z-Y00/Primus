@@ -86,6 +86,8 @@ muse_spark_compile_fuse_next_norm: false
 muse_spark_mega_moe: false
 # with muse_spark_mega_moe: the post_expert_norm in the fused fc2 GEMM + combine's fold (overlapped)
 muse_spark_mega_moe_post_norm_fold: false
+# with muse_spark_mega_moe: recompute the expert activation and fc2 output in the backward (saves memory)
+muse_spark_mega_moe_post_norm_recompute: false
 # gated QKV split + weightless Q / K norms + RoPE as one Primus-Turbo Triton kernel per pass (TP=1, CP=1)
 muse_spark_fused_qk_norm_rope: false
 # the logit soft-cap as Triton kernels (bitwise eager); inside the cross entropy with deferred_cross_entropy
