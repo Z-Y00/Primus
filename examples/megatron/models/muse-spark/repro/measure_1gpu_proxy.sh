@@ -9,6 +9,7 @@
 #   LOCK="<cmd> --"    optional wrapper per batch, e.g. LOCK="gpulock run -g 0 --"
 #   REPS="1 2"         reps of the ab_* / mbs2 batches (e.g. REPS=1, then WARM=0 REPS=2, to keep each batch short)
 #   WARM=1             the ab_* batches start with one compiling run (not measured); WARM=0 skips it
+#   WITH_OPBENCH=1     the profiles batch also runs opbench in the same lock (0: not)
 #
 #   measure_1gpu_proxy.sh <batch>... ; batches: ab_bf16 ab_mxfp8 mbs2 profiles opbench combo  (ab_*: MBS 1, two reps
 #   interleaved; opbench: the GEMMs alone at the proxy shapes, bench_ops_1gpu_proxy.py)
@@ -78,7 +79,8 @@ batch() {
     prof prof_bf16_mbs1 $BF16 1
     prof prof_mxfp8_mbs1 $MXFP8 1
     prof prof_bf16_mbs2 $BF16 2
-    prof prof_mxfp8_mbs2 $MXFP8 2 ;;
+    prof prof_mxfp8_mbs2 $MXFP8 2
+    [ "${WITH_OPBENCH:-1}" = 0 ] || { batch opbench && touch "$OUT/.opbench_done"; } ;;
   combo)  # Inductor combo_kernels on top of #1637's flags, both precisions, two reps (one compiling run each first)
     TMO=600 run bf16_combofix_warm $BF16 1 14 $COMBO -- $ALL3
     TMO=600 run mxfp8_combofix_warm $MXFP8 1 14 $COMBO -- $ALL3
@@ -103,6 +105,10 @@ if [ "${1:-}" = "--inner" ]; then
   exit
 fi
 for b in "$@"; do
+  if [ "$b" = opbench ] && [ -e "$OUT/.opbench_done" ]; then
+    echo "opbench already ran with the profiles batch; skipped"
+    continue
+  fi
   if [ -n "$LOCK" ]; then
     $LOCK bash "$0" --inner "$b"
   else
