@@ -7,6 +7,8 @@
 #   OUT=<path>         host directory for the logs (default: ./muse_proxy_logs)
 #   WS=<path>          workspace for the runs' outputs inside the container (default: $PRIMUS_DIR/output/muse_proxy)
 #   LOCK="<cmd> --"    optional wrapper per batch, e.g. LOCK="gpulock run -g 0 --"
+#   REPS="1 2"         reps of the ab_* / mbs2 batches (e.g. REPS=1, then WARM=0 REPS=2, to keep each batch short)
+#   WARM=1             the ab_* batches start with one compiling run (not measured); WARM=0 skips it
 #
 #   measure_1gpu_proxy.sh <batch>... ; batches: ab_bf16 ab_mxfp8 mbs2 profiles  (ab_*: MBS 1, two reps interleaved)
 set -u
@@ -42,8 +44,8 @@ prof() {  # prof <tag> <config> <mbs> <extra args>
 batch() {
   case "$1" in
   ab_bf16)  # on top of #1637's three flags: each of embedding_rows_grad / combo_kernels / light_log_sync, then all
-    TMO=600 run bf16_warm $BF16 1 14 -- $ALL3  # compiles; not measured
-    for r in 1 2; do
+    [ "${WARM:-1}" = 0 ] || TMO=600 run bf16_warm $BF16 1 14 -- $ALL3  # compiles; not measured
+    for r in ${REPS:-1 2}; do
       run bf16_all3_r$r $BF16 1 30 -- $ALL3
       run bf16_emb_r$r $BF16 1 30 -- $ALL3 $EMB
       run bf16_combo_r$r $BF16 1 30 $COMBO -- $ALL3
@@ -51,8 +53,8 @@ batch() {
       run bf16_all_r$r $BF16 1 30 $COMBO -- $ALL3 $EMB $LLS
     done ;;
   ab_mxfp8)  # #1637's flags one by one and together, then the same three additions
-    TMO=600 run mxfp8_warm $MXFP8 1 14  # compiles; not measured
-    for r in 1 2; do
+    [ "${WARM:-1}" = 0 ] || TMO=600 run mxfp8_warm $MXFP8 1 14  # compiles; not measured
+    for r in ${REPS:-1 2}; do
       run mxfp8_off_r$r $MXFP8 1 30
       run mxfp8_small_r$r $MXFP8 1 30 -- --grad_accum_batch_small True
       run mxfp8_norm_r$r $MXFP8 1 30 -- --muse_spark_norm_wgrad_accum True
@@ -64,7 +66,7 @@ batch() {
       run mxfp8_all_r$r $MXFP8 1 30 $COMBO -- $ALL3 $EMB $LLS
     done ;;
   mbs2)  # MBS 2 (GBS 4): flags off and everything on, both precisions, two reps
-    for r in 1 2; do
+    for r in ${REPS:-1 2}; do
       run bf16_mbs2_off_r$r $BF16 2 30
       run bf16_mbs2_all_r$r $BF16 2 30 $COMBO -- $ALL3 $EMB $LLS
       run mxfp8_mbs2_off_r$r $MXFP8 2 30
