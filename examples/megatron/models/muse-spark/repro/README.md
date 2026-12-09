@@ -43,6 +43,7 @@ GPU-lock acquisition.
 | `ab_mxfp8` | MXFP8: #1637's switches one by one and together, then the same three additions |
 | `mbs2` | MBS 2 (GBS 4), flags off and everything on, both precisions |
 | `profiles` | flags off, MBS 1 and MBS 2, both precisions |
+| `opbench` | the dense and grouped GEMMs alone at the proxy shapes (`bench_ops_1gpu_proxy.py`) |
 
 The `ab_*` and `mbs2` batches run two interleaved reps of 30 iterations; the `ab_*` batches first do one warm-up
 run, which compiles.
@@ -51,6 +52,16 @@ run, which compiles.
 CONTAINER=<ctr> PRIMUS_DIR=/workspace/Primus OUT=./logs LOCK="gpulock run -g 0 --" \
   bash examples/megatron/models/muse-spark/repro/measure_1gpu_proxy.sh ab_bf16 ab_mxfp8 mbs2 profiles
 ```
+
+`bench_ops_1gpu_proxy.py` runs one layer's GEMMs, at MBS 1 and MBS 2, in isolation:
+- the dense linears (QKV + output gate, output, both latent projections);
+- the expert grouped GEMMs (FC1, FC2; 64 experts, top-8, rows split evenly).
+
+It uses torch's linear (BF16), Primus-Turbo `gemm_fp8` / `grouped_gemm` / `grouped_gemm_fp8` (MXFP8 config), and
+splits their kernels with `trace_layer_split.py`'s rules into fwd / dgrad / wgrad / quantization, per layer per
+micro-batch. Its wgrad writes a fresh gradient: the proxy's in-epilogue accumulation into the fp32 `main_grad` is not
+included. Primus-Turbo's `benchmark/ops/training/bench_grouped_gemm_variable_k_accum_gfx1250.py` measures it for the
+BF16 grouped wgrad.
 
 ## Reading the results
 

@@ -10,7 +10,8 @@
 #   REPS="1 2"         reps of the ab_* / mbs2 batches (e.g. REPS=1, then WARM=0 REPS=2, to keep each batch short)
 #   WARM=1             the ab_* batches start with one compiling run (not measured); WARM=0 skips it
 #
-#   measure_1gpu_proxy.sh <batch>... ; batches: ab_bf16 ab_mxfp8 mbs2 profiles  (ab_*: MBS 1, two reps interleaved)
+#   measure_1gpu_proxy.sh <batch>... ; batches: ab_bf16 ab_mxfp8 mbs2 profiles opbench  (ab_*: MBS 1, two reps
+#   interleaved; opbench: the GEMMs alone at the proxy shapes, bench_ops_1gpu_proxy.py)
 set -u
 : "${CONTAINER:?set CONTAINER}" "${PRIMUS_DIR:?set PRIMUS_DIR}"
 OUT=${OUT:-./muse_proxy_logs}
@@ -77,6 +78,11 @@ batch() {
     prof prof_mxfp8_mbs1 $MXFP8 1
     prof prof_bf16_mbs2 $BF16 2
     prof prof_mxfp8_mbs2 $MXFP8 2 ;;
+  opbench)  # the dense and grouped GEMMs alone, BF16 and MXFP8, MBS 1 and 2 (tokens 4096 / 8192)
+    docker exec -w "$PRIMUS_DIR" -e HIP_VISIBLE_DEVICES=0 "$CONTAINER" timeout ${TMO:-600} python3 \
+      examples/megatron/models/muse-spark/repro/bench_ops_1gpu_proxy.py --tokens 4096 8192 \
+      --json "$WS/opbench.json" > "$OUT/opbench.log" 2>&1
+    echo "opbench EXIT $?" ;;
   *) echo "unknown batch $1"; return 2 ;;
   esac
 }

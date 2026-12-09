@@ -45,8 +45,9 @@ def row(name, op, dims):
     return None
 
 
-def main():
-    path = sys.argv[1]
+def split_trace(path):
+    """(profiled steps, {row: total us}) of a Kineto trace; rows as in row(), fwd / dgrad / attention fwd / bwd
+    resolved."""
     with (gzip.open if path.endswith(".gz") else open)(path, "rt") as f:
         ev = json.load(f)["traceEvents"]
     nsteps = (
@@ -73,7 +74,6 @@ def main():
                     e.get("tid") in main_tids,
                 )
     tot = defaultdict(float)
-    layout = defaultdict(float)
     for e in ev:
         if e.get("ph") != "X" or e.get("cat") != "kernel":
             continue
@@ -90,32 +90,35 @@ def main():
         elif r == "attention core":
             r = "attention core fwd" if fwd else "attention core bwd"
         tot[r] += e["dur"]
-        m = re.search(r"_(A[il]{2}k_B[jl]{2}k)_", e["name"])
-        if m and r.startswith("dense"):
-            layout[(r, m.group(1))] += e["dur"]
+    return nsteps, tot
+
+
+ROWS = (
+    "dense fwd",
+    "dense dgrad",
+    "dense wgrad",
+    "dense fp32 add",
+    "dense quant",
+    "grouped fwd",
+    "grouped dgrad",
+    "grouped wgrad",
+    "grouped quant",
+    "attention core fwd",
+    "attention core bwd",
+    "LM head fwd",
+    "LM head dgrad",
+    "LM head wgrad",
+    "LM head fp32 add",
+    "small-param fp32 adds",
+    "router",
+)
+
+
+def main():
+    nsteps, tot = split_trace(sys.argv[1])
     print(f"profiled steps: {nsteps}")
-    for r in (
-        "dense fwd",
-        "dense dgrad",
-        "dense wgrad",
-        "dense fp32 add",
-        "dense quant",
-        "grouped fwd",
-        "grouped dgrad",
-        "grouped wgrad",
-        "grouped quant",
-        "attention core fwd",
-        "attention core bwd",
-        "LM head fwd",
-        "LM head dgrad",
-        "LM head wgrad",
-        "LM head fp32 add",
-        "small-param fp32 adds",
-        "router",
-    ):
+    for r in ROWS:
         print(f"{r:<24} {tot.get(r, 0.0) / 1e3 / nsteps:8.2f} ms/step")
-    for (r, lay), d in sorted(layout.items()):
-        print(f"  layout check: {r:<14} {lay}  {d / 1e3 / nsteps:6.2f} ms/step")
 
 
 if __name__ == "__main__":
