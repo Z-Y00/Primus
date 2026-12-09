@@ -52,15 +52,14 @@ CONTAINER=<ctr> PRIMUS_DIR=/workspace/Primus OUT=./logs LOCK="gpulock run -g 0 -
   bash examples/megatron/models/muse-spark/repro/measure_1gpu_proxy.sh ab_bf16 ab_mxfp8 mbs2 profiles
 ```
 
-`bench_ops_1gpu_proxy.py` runs one layer's GEMMs, at MBS 1 and MBS 2, in isolation:
-- the dense linears (QKV + output gate, output, both latent projections);
-- the expert grouped GEMMs (FC1, FC2; 64 experts, top-8, rows split evenly).
-
-It uses torch's linear (BF16), Primus-Turbo `gemm_fp8` / `grouped_gemm` / `grouped_gemm_fp8` (MXFP8 config), and
-splits their kernels with `trace_layer_split.py`'s rules into fwd / dgrad / wgrad / quantization, per layer per
-micro-batch. Its wgrad writes a fresh gradient: the proxy's in-epilogue accumulation into the fp32 `main_grad` is not
-included. Primus-Turbo's `benchmark/ops/training/bench_grouped_gemm_variable_k_accum_gfx1250.py` measures it for the
-BF16 grouped wgrad.
+`bench_ops_1gpu_proxy.py` times one layer's GEMMs for one micro-batch (MBS 1 and MBS 2) in isolation:
+- what it covers: the dense linears and the expert grouped GEMMs, fwd / dgrad / wgrad separately;
+- timing: CUDA events, 40 untimed then 60 timed back-to-back calls per op, median (and mean);
+- kernels, the same as the training step calls:
+  - BF16 dense: hipBLASLt via torch, plus the separate fp32 `main_grad` add;
+  - BF16 grouped: Primus-Turbo `grouped_gemm` for fwd / dgrad; the FlyDSL variable-K wgrad accumulating into fp32;
+  - MXFP8: the gfx1250 MX GEMM kernels on pre-quantized operands; the wgrads accumulate into fp32.
+- not included: the MXFP8 quantizers (see the profiles).
 
 ## Reading the results
 
