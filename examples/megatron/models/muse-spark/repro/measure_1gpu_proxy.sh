@@ -67,12 +67,12 @@ batch() {
       run mxfp8_lls_r$r $MXFP8 1 30 -- $ALL3 $LLS
       run mxfp8_all_r$r $MXFP8 1 30 $COMBO -- $ALL3 $EMB $LLS
     done ;;
-  mbs2)  # MBS 2 (GBS 4): flags off and everything on, both precisions, two reps
+  mbs2)  # MBS 2 (GBS 4): flags off and #1637's three flags, both precisions, two reps
     for r in ${REPS:-1 2}; do
       run bf16_mbs2_off_r$r $BF16 2 30
-      run bf16_mbs2_all_r$r $BF16 2 30 $COMBO -- $ALL3 $EMB $LLS
+      run bf16_mbs2_all3_r$r $BF16 2 30 -- $ALL3
       run mxfp8_mbs2_off_r$r $MXFP8 2 30
-      run mxfp8_mbs2_all_r$r $MXFP8 2 30 $COMBO -- $ALL3 $EMB $LLS
+      run mxfp8_mbs2_all3_r$r $MXFP8 2 30 -- $ALL3
     done ;;
   profiles)  # flags off, for the per-layer breakdown (trace_layer_split.py)
     prof prof_bf16_mbs1 $BF16 1
