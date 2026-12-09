@@ -10,7 +10,7 @@
 #   REPS="1 2"         reps of the ab_* / mbs2 batches (e.g. REPS=1, then WARM=0 REPS=2, to keep each batch short)
 #   WARM=1             the ab_* batches start with one compiling run (not measured); WARM=0 skips it
 #
-#   measure_1gpu_proxy.sh <batch>... ; batches: ab_bf16 ab_mxfp8 mbs2 profiles opbench  (ab_*: MBS 1, two reps
+#   measure_1gpu_proxy.sh <batch>... ; batches: ab_bf16 ab_mxfp8 mbs2 profiles opbench combo  (ab_*: MBS 1, two reps
 #   interleaved; opbench: the GEMMs alone at the proxy shapes, bench_ops_1gpu_proxy.py)
 set -u
 : "${CONTAINER:?set CONTAINER}" "${PRIMUS_DIR:?set PRIMUS_DIR}"
@@ -29,11 +29,12 @@ COMBO="TORCHINDUCTOR_COMBO_KERNELS=1"
 run() {  # run <tag> <config> <mbs> <iters> <env assignments...> -- <extra args>
   local tag=$1 cfg=$2 m=$3 it=$4; shift 4
   local envs=()
-  while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=(-e "$1"); shift; done
+  # through primus-cli's own --env: it builds the training process's environment, so docker exec -e does not reach it
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=(--env "$1"); shift; done
   [ $# -gt 0 ] && shift
   docker exec -w "$PRIMUS_DIR" -e HIP_VISIBLE_DEVICES=0 -e GPUS_PER_NODE=1 -e MBS=$m -e GBS=$((2 * m)) \
-    -e TRAIN_ITERS=$it -e PRIMUS_WORKSPACE=$WS/$tag ${envs[@]+"${envs[@]}"} "$CONTAINER" timeout ${TMO:-300} \
-    bash ./runner/primus-cli direct -- train pretrain --config $cfg "$@" > "$OUT/$tag.log" 2>&1
+    -e TRAIN_ITERS=$it -e PRIMUS_WORKSPACE=$WS/$tag "$CONTAINER" timeout ${TMO:-300} \
+    bash ./runner/primus-cli direct ${envs[@]+"${envs[@]}"} -- train pretrain --config $cfg "$@" > "$OUT/$tag.log" 2>&1
   echo "$tag EXIT $?"
 }
 prof() {  # prof <tag> <config> <mbs> <extra args>
@@ -78,6 +79,15 @@ batch() {
     prof prof_mxfp8_mbs1 $MXFP8 1
     prof prof_bf16_mbs2 $BF16 2
     prof prof_mxfp8_mbs2 $MXFP8 2 ;;
+  combo)  # Inductor combo_kernels on top of #1637's flags, both precisions, two reps (one compiling run each first)
+    TMO=600 run bf16_combofix_warm $BF16 1 14 $COMBO -- $ALL3
+    TMO=600 run mxfp8_combofix_warm $MXFP8 1 14 $COMBO -- $ALL3
+    for r in ${REPS:-1 2}; do
+      run bf16_combofix_all3_r$r $BF16 1 30 -- $ALL3
+      run bf16_combofix_r$r $BF16 1 30 $COMBO -- $ALL3
+      run mxfp8_combofix_all3_r$r $MXFP8 1 30 -- $ALL3
+      run mxfp8_combofix_r$r $MXFP8 1 30 $COMBO -- $ALL3
+    done ;;
   opbench)  # the dense and grouped GEMMs alone, BF16 and MXFP8, MBS 1 and 2 (tokens 4096 / 8192)
     docker exec -w "$PRIMUS_DIR" -e HIP_VISIBLE_DEVICES=0 "$CONTAINER" timeout ${TMO:-600} python3 \
       examples/megatron/models/muse-spark/repro/bench_ops_1gpu_proxy.py --tokens 4096 8192 \
