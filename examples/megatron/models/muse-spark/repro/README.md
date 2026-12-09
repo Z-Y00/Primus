@@ -6,9 +6,8 @@ profiles split per layer type.
 ## Code
 
 - **Primus:** this branch.
-  - Base: `dev/mi455x_v8` after #1631.
+  - Base: `dev/mi455x_v9`. It includes v8 and `main`'s `light_log_sync` (#1597).
   - Plus draft #1637: `grad_accum_batch_small`, `muse_spark_norm_wgrad_accum`, `muse_spark_router_bf16x3_gemm`.
-  - Plus a cherry-pick of #1597 (`light_log_sync`, from `main`).
   - Megatron-LM is the `third_party/Megatron-LM` submodule at its pinned commit.
 - **Primus-Turbo:** `AMD-AGI/Primus-Turbo` `dev/mi455x_v8` at `71451334`, with its three submodules at the commits it pins.
 
