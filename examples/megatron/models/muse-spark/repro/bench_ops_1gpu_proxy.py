@@ -92,7 +92,7 @@ def dense_calls(prec, m, n, k):
     return {
         "dense fwd": lambda: g(xq, sx, wq, sw),
         "dense dgrad": lambda: g(dyq, sdy, wtq, swt),
-        "dense wgrad": lambda: g(dytq, sdyt, xtq, sxt, out=main, accumulate=True),
+        "dense wgrad": lambda: g(dytq, sdyt, xtq, sxt, out_dtype=torch.float32, out=main, accumulate=True),
     }
 
 
@@ -134,7 +134,9 @@ def grouped_calls(prec, tokens, n, k):
     return {
         "grouped fwd": lambda: gm(xq, sx, wq, sw, offs, offs, rows),
         "grouped dgrad": lambda: gm(dyq, sdy, wtq, swt, offs, offs, rows),
-        "grouped wgrad": lambda: vk(dytq, sdyt, xtq, sxt, offs, out=main, accumulate=True),
+        "grouped wgrad": lambda: vk(
+            dytq, sdyt, xtq, sxt, offs, out_dtype=torch.float32, out=main, accumulate=True
+        ),
     }
 
 
